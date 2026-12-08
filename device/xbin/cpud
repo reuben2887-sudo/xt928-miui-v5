@@ -1,0 +1,135 @@
+#!/system/bin/sh
+# cpud - 场景化 CPU 调度 (v2)
+#   sleep  屏幕熄灭      -> 单核, 300~600MHz, ondemand
+#   boost  亮屏瞬间 4 秒  -> 双核, 800~1200MHz, performance (解锁/开屏不卡)
+#   light  日常使用      -> 双核, 600~1200MHz, interactive
+#   game   前台是游戏    -> 双核, 800~1200MHz, performance
+#
+# 屏幕状态: 阻塞读 /sys/power/wait_for_fb_{sleep,wake}, 不轮询
+# 前台应用: logcat -b events 的 am_on_resume_called, 不轮询
+
+CPU=/sys/devices/system/cpu
+CF=$CPU/cpu0/cpufreq
+GAMES=/data/local/cpud_games.txt
+STATE=/data/local/cpud.state
+LAST=/data/local/cpud.last
+LOG=/data/local/cpud.log
+
+BOOST_SEC=4
+BOOST_MIN=800000    # 亮屏瞬间下限（与日常一致）
+BOOST_GOV=interactive
+# ---- 可调参数（改完执行 sh /data/local/tmp/restart_cpud.sh 生效）----
+LIGHT_MIN=800000    # 日常下限：800000 / 1000000
+LIGHT_MAX=1200000   # 日常上限
+GAME_MIN=800000     # 游戏下限
+SLEEP_MAX=600000    # 熄屏上限
+
+w() { [ -e "$1" ] && echo "$2" > "$1" 2>/dev/null; }
+
+set_sleep() {
+    echo sleep > $STATE
+    w $CPU/cpu1/online 0
+    w $CF/scaling_min_freq 300000
+    w $CF/scaling_max_freq $SLEEP_MAX
+    w $CF/scaling_governor ondemand
+    echo "$(date +%H:%M:%S) sleep" >> $LOG
+}
+
+set_boost() {
+    echo boost > $STATE
+    w $CPU/cpu1/online 1
+    w $CF/scaling_max_freq $LIGHT_MAX
+    w $CF/scaling_min_freq $BOOST_MIN
+    w $CF/scaling_governor $BOOST_GOV
+    echo "$(date +%H:%M:%S) boost" >> $LOG
+}
+
+set_light() {
+    echo light > $STATE
+    w $CPU/cpu1/online 1
+    w $CF/scaling_max_freq $LIGHT_MAX
+    w $CF/scaling_min_freq $LIGHT_MIN
+    w $CF/scaling_governor interactive
+}
+
+set_game() {
+    echo game > $STATE
+    w $CPU/cpu1/online 1
+    w $CF/scaling_max_freq $LIGHT_MAX
+    w $CF/scaling_min_freq $GAME_MIN
+    w $CF/scaling_governor performance
+    echo "$(date +%H:%M:%S) game: $1" >> $LOG
+}
+
+settle() {
+    # 按最后前台应用决定落到 light 还是 game
+    if is_game "$(cat $LAST 2>/dev/null)"; then
+        set_game "$(cat $LAST 2>/dev/null)"
+    else
+        set_light
+    fi
+}
+
+is_game() {
+    [ -f "$GAMES" ] || return 1
+    while read -r pat; do
+        [ -z "$pat" ] && continue
+        case "$pat" in \#*) continue ;; esac
+        case "$1" in *"$pat"*) return 0 ;; esac
+    done < "$GAMES"
+    return 1
+}
+
+[ -f "$GAMES" ] || cat > $GAMES <<'EOF'
+# 前台 Activity 命中以下任一子串 -> 进入 game 模式
+# 一行一个, # 开头是注释; 改完立即生效, 不用重启
+tmgp
+mihoyo
+supercell
+gameloft
+epicgames
+hypergryph
+kotobuki
+netease.game
+com.ea.
+com.rovio
+com.mojang
+com.tencent
+kingsoft
+happyelements
+EOF
+
+echo "cpud v2 start $(date)" > $LOG
+set_light
+
+# A: 屏幕事件
+(
+    while true; do
+        cat /sys/power/wait_for_fb_sleep >/dev/null 2>&1
+        set_sleep
+        cat /sys/power/wait_for_fb_wake >/dev/null 2>&1
+        set_boost
+        sleep $BOOST_SEC
+        settle
+    done
+) &
+
+# B: 前台 Activity 事件
+logcat -b events -s am_on_resume_called 2>/dev/null | while read -r line; do
+    case "$line" in
+        *am_on_resume_called*)
+            cls="${line#*am_on_resume_called}"
+            cls="${cls#: }"
+            case "$(cat $STATE 2>/dev/null)" in
+                sleep) continue ;;
+                boost) echo "$cls" > $LAST; continue ;;
+            esac
+            echo "$cls" > $LAST
+            if is_game "$cls"; then
+                set_game "$cls"
+            else
+                set_light
+            fi
+            ;;
+    esac
+done

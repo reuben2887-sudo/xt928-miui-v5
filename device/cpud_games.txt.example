@@ -1,0 +1,17 @@
+# 前台 Activity 命中以下任一子串 -> 进入 game 模式（performance / 800~1200MHz / 双核常开）
+# 一行一个；# 开头为注释。新增游戏直接改这个文件，即时生效，无需重启。
+tmgp
+mihoyo
+supercell
+gameloft
+epicgames
+hypergryph
+kotobuki
+netease.game
+com.ea.
+com.rovio
+com.mojang
+com.gameloft
+com.tencent
+kingsoft
+happyelements

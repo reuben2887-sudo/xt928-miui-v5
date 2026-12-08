@@ -1,0 +1,5 @@
+#!/system/bin/sh
+while true; do
+  app_process /system/bin xtfx.FxMain >>/data/local/tmp/fx.log 2>&1
+  sleep 5
+done

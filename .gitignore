@@ -1,0 +1,8 @@
+vendor/
+build/
+dex/
+out/*.jar
+releases/*.tar.gz
+releases/*.zip
+*.img
+*.odex
